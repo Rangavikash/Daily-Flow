@@ -1,0 +1,421 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHandle(handle) {
+      return handle is string && handle.size() >= 3 && handle.size() <= 32 && handle.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isCreatorEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'daily.flow.0001@gmail.com';
+    }
+
+    function isAdmin() {
+      return isCreatorEmail() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalPhotoUrl(url) {
+      return url is string && url.size() <= 500 && (url == '' || url.matches('^https://.*'));
+    }
+
+    function isValidMood(mood) {
+      return mood is string && mood in ['', 'great', 'good', 'calm', 'tired', 'stressed', 'low'];
+    }
+
+    // Entity validators (synchronized with firebase-blueprint.json)
+    function isValidBroadcastSetting(data) {
+      return data.keys().hasAll(['title', 'message', 'severity', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'message', 'severity', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && data.severity is string && data.severity in ['info', 'highlight', 'alert']
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreatorUpdate(data) {
+      return data.keys().hasAll(['title', 'body', 'category', 'audience', 'pinned', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'body', 'category', 'audience', 'pinned', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.category is string && data.category in ['announcement', 'release', 'maintenance', 'guide']
+        && data.audience is string && data.audience == 'all'
+        && data.pinned is bool
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'otpVerified', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'otpVerified', 'otpVerifiedAt', 'lastLoginAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && isOptionalPhotoUrl(data.photoURL)
+        && data.otpVerified is bool
+        && (!('otpVerifiedAt' in data) || data.otpVerifiedAt is timestamp)
+        && data.lastLoginAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'roleLabel', 'otpConfirmed', 'joinedAt', 'lastActiveAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'roleLabel', 'otpConfirmed', 'joinedAt', 'lastActiveAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && isOptionalPhotoUrl(data.photoURL)
+        && data.roleLabel is string && data.roleLabel in ['member', 'creator']
+        && data.otpConfirmed is bool
+        && data.joinedAt is timestamp
+        && data.lastActiveAt is timestamp;
+    }
+
+    function isValidHandleProfile(data) {
+      return data.keys().hasAll(['uid', 'handle', 'displayName', 'photoURL', 'waterMl', 'waterGoalMl', 'mood', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'handle', 'displayName', 'photoURL', 'waterMl', 'waterGoalMl', 'mood', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidHandle(data.handle)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && isOptionalPhotoUrl(data.photoURL)
+        && (data.waterMl is int || data.waterMl is float) && data.waterMl >= 0 && data.waterMl <= 15000
+        && (data.waterGoalMl is int || data.waterGoalMl is float) && data.waterGoalMl >= 500 && data.waterGoalMl <= 10000
+        && isValidMood(data.mood)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data) {
+      return data.keys().hasAll(['ownerId', 'dateKey', 'waterMl', 'waterGoalMl', 'mood', 'moodNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'dateKey', 'waterMl', 'waterGoalMl', 'mood', 'moodNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isValidDateKey(data.dateKey)
+        && (data.waterMl is int || data.waterMl is float) && data.waterMl >= 0 && data.waterMl <= 15000
+        && (data.waterGoalMl is int || data.waterGoalMl is float) && data.waterGoalMl >= 500 && data.waterGoalMl <= 10000
+        && isValidMood(data.mood)
+        && data.moodNote is string && data.moodNote.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyTask(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'dateKey', 'completed', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'dateKey', 'completed', 'priority', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && isValidDateKey(data.dateKey)
+        && data.completed is bool
+        && data.priority is string && data.priority in ['low', 'medium', 'high']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendLink(data) {
+      return data.keys().hasAll(['ownerId', 'friendHandle', 'friendUid', 'addedAt'])
+        && data.keys().hasOnly(['ownerId', 'friendHandle', 'friendUid', 'addedAt'])
+        && isValidId(data.ownerId)
+        && isValidHandle(data.friendHandle)
+        && isValidId(data.friendUid)
+        && data.addedAt is timestamp;
+    }
+
+    function isValidUserNote(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'content', 'category', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'content', 'category', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
+        && data.category is string && data.category in ['personal', 'bookmark', 'feedback']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Global broadcast settings (single document 'broadcast')
+    match /settings/{settingId} {
+      allow get: if isVerifiedUser() && isValidId(settingId) && settingId == 'broadcast';
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(settingId)
+        && settingId == 'broadcast'
+        && isValidBroadcastSetting(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(settingId)
+        && settingId == 'broadcast'
+        && isValidBroadcastSetting(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().authorId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'severity', 'authorId', 'authorName', 'updatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // Real-time creator updates synced to all signed-in users
+    match /updates/{updateId} {
+      allow get: if isVerifiedUser() && isValidId(updateId);
+      allow list: if isVerifiedUser() && existing().audience == 'all';
+      allow create: if isVerifiedUser()
+        && isValidId(updateId)
+        && isValidCreatorUpdate(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(updateId)
+        && isValidCreatorUpdate(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().authorId == existing().authorId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'audience', 'pinned', 'authorName', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(updateId) && isAdmin();
+    }
+
+    // Strictly isolated private PII docs
+    match /users/{userId}/private/{docId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isOwner(userId)
+        && isValidUserPrivateInfo(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().otpVerified == false
+        && !('otpVerifiedAt' in incoming())
+        && incoming().lastLoginAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'info'
+        && isValidUserPrivateInfo(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'lastLoginAt', 'updatedAt']) ||
+              (incoming().otpVerified == true && 'otpVerifiedAt' in incoming() && incoming().otpVerifiedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['otpVerified', 'otpVerifiedAt', 'updatedAt']))
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Claimed unique User IDs (non-PII, exact-handle lookup for Friends)
+    match /handles/{handleId} {
+      allow get: if isVerifiedUser() && isValidHandle(handleId);
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidHandle(handleId)
+        && isValidHandleProfile(incoming())
+        && incoming().handle == handleId
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidHandle(handleId)
+        && isValidHandleProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().handle == existing().handle
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'waterMl', 'waterGoalMl', 'mood', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidHandle(handleId) && (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // Daily water & mood logs (persisted per user)
+    match /users/{userId}/dailyLogs/{dateKey} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidDateKey(dateKey) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && userId == request.auth.uid && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidDateKey(dateKey)
+        && isOwner(userId)
+        && isValidDailyLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().dateKey == dateKey
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidDateKey(dateKey)
+        && isValidDailyLog(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().dateKey == existing().dateKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['waterMl', 'waterGoalMl', 'mood', 'moodNote', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidDateKey(dateKey) && (isOwner(userId) || isAdmin());
+    }
+
+    // Personal daily tasks (persisted per user)
+    match /users/{userId}/tasks/{taskId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(taskId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && userId == request.auth.uid && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(taskId)
+        && isOwner(userId)
+        && isValidDailyTask(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(taskId)
+        && isValidDailyTask(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dateKey', 'completed', 'priority', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(taskId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Saved friends linked by verified unique handle
+    match /users/{userId}/friends/{friendHandle} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidHandle(friendHandle) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && userId == request.auth.uid && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidHandle(friendHandle)
+        && isOwner(userId)
+        && isValidFriendLink(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().friendHandle == friendHandle
+        && incoming().addedAt == request.time
+        && exists(/databases/$(database)/documents/handles/$(friendHandle))
+        && get(/databases/$(database)/documents/handles/$(friendHandle)).data.uid == incoming().friendUid;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidHandle(friendHandle) && (isOwner(userId) || isAdmin());
+    }
+
+    // Personal saved notes (persisted across logout & re-login)
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && isValidId(noteId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && userId == request.auth.uid && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(noteId)
+        && isOwner(userId)
+        && isValidUserNote(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(noteId)
+        && isValidUserNote(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(noteId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Non-PII member directory (no email addresses stored here)
+    match /memberProfiles/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidMemberProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().joinedAt == request.time
+        && incoming().lastActiveAt == request.time
+        && (incoming().roleLabel == 'member' || (incoming().roleLabel == 'creator' && isAdmin()));
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidMemberProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().lastActiveAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().roleLabel == existing().roleLabel &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'otpConfirmed', 'lastActiveAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // Trusted admin lookup markers (console-managed only)
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

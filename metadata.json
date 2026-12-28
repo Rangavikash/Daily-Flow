@@ -1,0 +1,6 @@
+{
+  "name": "PulseBoard",
+  "description": "Persistent Google sign-in, Gmail OTP verification, saved personal records, and real-time creator updates broadcast to all users.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
